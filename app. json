@@ -1,0 +1,17 @@
+{
+  "name": "obscura-cdp",
+  "description": "Obscura headless browser CDP server",
+  "stack": "container",
+  "env": {
+    "OBSCURA_CDP_TOKEN": {
+      "description": "Bearer token for CDP authentication (at least 32 bytes).",
+      "generator": "secret"
+    }
+  },
+  "formation": {
+    "web": {
+      "quantity": 1,
+      "size": "standard-1x"
+    }
+  }
+}
