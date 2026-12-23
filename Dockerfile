@@ -1,59 +1,26 @@
-# ---------- Build stage ----------
-FROM rust:1-slim-bookworm AS builder
-
-RUN apt-get update && apt-get install -y --no-install-recommends \
-        curl \
-        ca-certificates \
-        perl \
-        make \
-    && rm -rf /var/lib/apt/lists/*
-
-WORKDIR /build
-
-# Cache dependency compilation by copying manifests first
-COPY Cargo.toml Cargo.lock ./
-COPY vendor/ vendor/
-COPY crates/obscura-dom/Cargo.toml       crates/obscura-dom/Cargo.toml
-COPY crates/obscura-net/Cargo.toml       crates/obscura-net/Cargo.toml
-COPY crates/obscura-browser/Cargo.toml   crates/obscura-browser/Cargo.toml
-COPY crates/obscura-cdp/Cargo.toml       crates/obscura-cdp/Cargo.toml
-COPY crates/obscura-js/Cargo.toml        crates/obscura-js/Cargo.toml
-COPY crates/obscura-mcp/Cargo.toml       crates/obscura-mcp/Cargo.toml
-COPY crates/obscura-render/Cargo.toml    crates/obscura-render/Cargo.toml
-COPY crates/obscura-cli/Cargo.toml       crates/obscura-cli/Cargo.toml
-COPY crates/obscura/Cargo.toml           crates/obscura/Cargo.toml
-
-# Create stub src files so cargo can resolve the dependency graph
-RUN for crate in obscura-dom obscura-net obscura-browser obscura-cdp obscura-js obscura-mcp obscura-render obscura; do \
-        mkdir -p crates/$crate/src && echo "// stub" > crates/$crate/src/lib.rs; \
-    done && \
-    mkdir -p crates/obscura-cli/src && \
-    echo "fn main() {}" > crates/obscura-cli/src/main.rs && \
-    echo "fn main() {}" > crates/obscura-cli/src/worker.rs
-
-RUN cargo build --release --features render --bin obscura --bin obscura-worker 2>/dev/null || true
-
-ARG OBSCURA_VERSION
-
-# Copy real sources and build
-COPY crates/ crates/
-RUN echo "Building Obscura version ${OBSCURA_VERSION:-from Cargo.toml}" && \
-    touch crates/*/src/*.rs && cargo build --release --features render --bin obscura --bin obscura-worker
-
-# ---------- Runtime stage (Heroku-compatible with nginx) ----------
 FROM debian:bookworm-slim
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates \
+        curl \
         libgcc-s1 \
         nginx \
     && rm -rf /var/lib/apt/lists/* \
     && rm -f /etc/nginx/sites-enabled/default
 
-COPY --from=builder /build/target/release/obscura /obscura
-COPY --from=builder /build/target/release/obscura-worker /obscura-worker
+# Download prebuilt v0.2.9 stealth binary for Heroku (x86_64 Linux).
+# This build includes V8 rendering + stealth TLS/fingerprint transport.
+RUN curl -fL -o /tmp/obscura.tar.gz \
+        "https://github.com/h4ckf0r0day/obscura/releases/download/v0.2.9/obscura-x86_64-linux-stealth.tar.gz" \
+    && mkdir -p /tmp/obscura-extract \
+    && tar -xzf /tmp/obscura.tar.gz -C /tmp/obscura-extract \
+    && cp /tmp/obscura-extract/obscura /obscura \
+    && chmod +x /obscura \
+    && ( [ -f /tmp/obscura-extract/obscura-worker ] && cp /tmp/obscura-extract/obscura-worker /obscura-worker && chmod +x /obscura-worker || true ) \
+    && rm -rf /tmp/obscura.tar.gz /tmp/obscura-extract
+
 COPY entrypoint.sh /entrypoint.sh
-RUN chmod +x /obscura /obscura-worker /entrypoint.sh
+RUN chmod +x /entrypoint.sh
 
 EXPOSE 8080
 
