@@ -1,3 +1,4 @@
+# ---------- Build stage ----------
 FROM rust:1-slim-bookworm AS builder
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -39,32 +40,22 @@ COPY crates/ crates/
 RUN echo "Building Obscura version ${OBSCURA_VERSION:-from Cargo.toml}" && \
     touch crates/*/src/*.rs && cargo build --release --features render --bin obscura --bin obscura-worker
 
-# ---
+# ---------- Runtime stage (Heroku-compatible) ----------
+# Heroku injects $PORT at runtime. distroless has no shell, so we use debian-slim
+# and an entrypoint script to expand $PORT.
+FROM debian:bookworm-slim
 
-# distroless/cc: glibc + libgcc + CA certs only — no shell, no package manager.
-#
-# `:nonroot` runs as uid/gid 65532 instead of root. Obscura executes untrusted
-# page JavaScript in-process through V8, so a V8 exploit lands with the
-# process's privileges; there is no reason for those to be root's. The image
-# needs no privileged operation: it binds an unprivileged port, reads the CA
-# bundle, and writes only to the storage dir and a temp dir.
-#
-# The tag is deliberately not pinned to a digest. distroless is rebuilt often
-# with base-layer security patches, and tracking the tag picks those up; a
-# digest pin would freeze them until someone remembers to bump it, which for a
-# *base* image trades a real ongoing risk for a theoretical one.
-FROM gcr.io/distroless/cc-debian12:nonroot
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        libgcc-s1 \
+    && rm -rf /var/lib/apt/lists/*
 
 COPY --from=builder /build/target/release/obscura /obscura
 COPY --from=builder /build/target/release/obscura-worker /obscura-worker
+COPY entrypoint.sh /entrypoint.sh
+RUN chmod +x /obscura /obscura-worker /entrypoint.sh
 
-EXPOSE 9222
+# Heroku ignores EXPOSE, but it is useful for local testing.
+EXPOSE 8080
 
-# Bind to 0.0.0.0 *inside the container*: a container-loopback bind is
-# unreachable through `-p`, so this is required for the port to work at all.
-# It is not a licence to expose the port. Non-loopback binds require
-# OBSCURA_CDP_TOKEN; publish to host loopback as an additional boundary.
-# The native binary still defaults to 127.0.0.1.
-#
-ENTRYPOINT ["/obscura"]
-CMD ["serve", "--port", "9222", "--host", "0.0.0.0"]
+CMD ["/entrypoint.sh"]
