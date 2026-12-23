@@ -40,22 +40,21 @@ COPY crates/ crates/
 RUN echo "Building Obscura version ${OBSCURA_VERSION:-from Cargo.toml}" && \
     touch crates/*/src/*.rs && cargo build --release --features render --bin obscura --bin obscura-worker
 
-# ---------- Runtime stage (Heroku-compatible) ----------
-# Heroku injects $PORT at runtime. distroless has no shell, so we use debian-slim
-# and an entrypoint script to expand $PORT.
+# ---------- Runtime stage (Heroku-compatible with nginx) ----------
 FROM debian:bookworm-slim
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates \
         libgcc-s1 \
-    && rm -rf /var/lib/apt/lists/*
+        nginx \
+    && rm -rf /var/lib/apt/lists/* \
+    && rm -f /etc/nginx/sites-enabled/default
 
 COPY --from=builder /build/target/release/obscura /obscura
 COPY --from=builder /build/target/release/obscura-worker /obscura-worker
 COPY entrypoint.sh /entrypoint.sh
 RUN chmod +x /obscura /obscura-worker /entrypoint.sh
 
-# Heroku ignores EXPOSE, but it is useful for local testing.
 EXPOSE 8080
 
 CMD ["/entrypoint.sh"]
